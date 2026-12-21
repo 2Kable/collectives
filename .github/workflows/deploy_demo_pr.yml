@@ -76,21 +76,35 @@ jobs:
       # itself stays free of demo-only changes.
       - name: Enable demo test data seeding
         run: |
+          if [ -f "tests/preview_seed.py" ]; then
+            echo "Overlaying tests/fixtures/preview.py from feat/preview-seed-variety..."
+            git fetch --depth=1 origin feat/preview-seed-variety && \
+              git checkout FETCH_HEAD -- tests/fixtures/preview.py
+            grep -q '^COPY tests /app/tests/$' Dockerfile || \
+              sed -i 's#^COPY migrations /app/migrations/$#&\nCOPY tests /app/tests/#' Dockerfile
+            sed -i 's#uv sync --locked --no-dev --extra deploy#uv sync --locked --extra deploy#' Dockerfile
+          fi
           grep -q '^COPY etc /app/etc/$' Dockerfile || \
             sed -i 's#^COPY migrations /app/migrations/$#&\nCOPY etc /app/etc/#' Dockerfile
           grep -q POPULATE_TEST_DATA deployment/docker/entrypoint.sh || python3 - <<'PY'
           p = "deployment/docker/entrypoint.sh"
           s = open(p).read()
+          s = s.replace("uv run --no-dev ", "uv run --no-sync ")
           block = (
-              'if [ "$POPULATE_TEST_DATA" = "1" ] && [ -f "etc/test_set.py" ]; then\n'
-              '    echo "POPULATE_TEST_DATA=1 detected: generating demo test dataset..."\n'
-              '    uv run --no-dev python etc/test_set.py || echo "Warning: failed to generate test data, continuing..."\n'
+              'if [ "$POPULATE_TEST_DATA" = "1" ]; then\n'
+              '    if [ -f "tests/preview_seed.py" ]; then\n'
+              '        echo "POPULATE_TEST_DATA=1 detected: running tests/preview_seed.py..."\n'
+              '        uv run --no-sync pytest tests/preview_seed.py -q -p no:cacheprovider --disable-warnings || echo "Warning: failed to seed preview data, continuing..."\n'
+              '    elif [ -f "etc/test_set.py" ]; then\n'
+              '        echo "POPULATE_TEST_DATA=1 detected: generating demo test dataset..."\n'
+              '        uv run --no-sync python etc/test_set.py || echo "Warning: failed to generate test data, continuing..."\n'
+              '    fi\n'
               'fi\n\n'
           )
-          i = s.index("uv run --no-dev --extra deploy waitress-serve")
+          i = s.index("uv run --no-sync --extra deploy waitress-serve")
           open(p, "w").write(s[:i] + block + s[i:])
           PY
-          grep -n 'COPY etc' Dockerfile
+          grep -nE 'COPY (etc|tests)|uv sync' Dockerfile
           grep -n POPULATE_TEST_DATA deployment/docker/entrypoint.sh
 
       - name: Validate GCP Configuration
