@@ -71,6 +71,28 @@ jobs:
           # In workflow_dispatch, checkout the PR head ref.
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || format('refs/pull/{0}/head', inputs.pr_number) }}
 
+      # The demo needs the test data generator in the image and the seeding in the
+      # entrypoint. They are applied here, on the code of the PR, so that the PR
+      # itself stays free of demo-only changes.
+      - name: Enable demo test data seeding
+        run: |
+          grep -q '^COPY etc /app/etc/$' Dockerfile || \
+            sed -i 's#^COPY migrations /app/migrations/$#&\nCOPY etc /app/etc/#' Dockerfile
+          grep -q POPULATE_TEST_DATA deployment/docker/entrypoint.sh || python3 - <<'PY'
+          p = "deployment/docker/entrypoint.sh"
+          s = open(p).read()
+          block = (
+              'if [ "$POPULATE_TEST_DATA" = "1" ] && [ -f "etc/test_set.py" ]; then\n'
+              '    echo "POPULATE_TEST_DATA=1 detected: generating demo test dataset..."\n'
+              '    uv run --no-dev python etc/test_set.py || echo "Warning: failed to generate test data, continuing..."\n'
+              'fi\n\n'
+          )
+          i = s.index("uv run --no-dev --extra deploy waitress-serve")
+          open(p, "w").write(s[:i] + block + s[i:])
+          PY
+          grep -n 'COPY etc' Dockerfile
+          grep -n POPULATE_TEST_DATA deployment/docker/entrypoint.sh
+
       - name: Validate GCP Configuration
         run: |
           if [ -z "${{ vars.GCP_PROJECT_ID }}" ]; then
