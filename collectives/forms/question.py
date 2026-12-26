@@ -55,21 +55,10 @@ class QuestionForm(ModelForm):
         :param field: Field being validated
         """
 
-        choice_text = field.data or ""
-        choices = Question.make_choices_array(choice_text)
-        if self.question_type.data in (
-            QuestionType.MultipleChoices,
-            QuestionType.SingleChoice,
-        ):
-            if len(choices) < 1:
-                raise ValidationError(
-                    "Au moins un choix est requis pour une question de type "
-                    + QuestionType.display_name(self.question_type.data)
-                )
-        else:
-            choices = []
-
-        field.data = "\n".join(choices)
+        try:
+            field.data = Question.clean_choices(self.question_type.data, field.data)
+        except ValueError as err:
+            raise ValidationError(str(err)) from err
 
     @property
     def question(self) -> Question:

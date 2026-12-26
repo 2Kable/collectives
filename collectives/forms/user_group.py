@@ -173,35 +173,12 @@ class GroupBadgeConditionForm(ModelForm):
             field.data = None
             return
 
-        levels = badge_id.levels()
-        if not levels and not badge_id.requires_level():
-            # No meaningful levels for this badge, ignore
-            field.data = None
-            return
-
-        if not field.data:
-            if badge_id.requires_level():
-                raise ValidationError(
-                    f"Le badge {badge_id.display_name()} doit être précisé"
-                )
-            field.data = None
-            return
-
-        level = int(field.data)
-        if level not in levels:
-            raise ValidationError(
-                f"Niveau invalide pour le badge {badge_id.display_name()}"
+        try:
+            field.data, self.activity_id.data = badge_id.validate_level(
+                field.data, self.activity_id.data
             )
-
-        level_desc = levels[level]
-
-        if level_desc.activity_id is not None and not self.activity_id.data:
-            self.activity_id.data = level_desc.activity_id
-
-        if not level_desc.is_compatible_with_activity(self.activity_id.data):
-            raise ValidationError(
-                f"Le choix '{level_desc.name}' est incompatible avec l'activité sélectionnée '{self.activity_name()}'"
-            )
+        except ValueError as err:
+            raise ValidationError(str(err)) from err
 
 
 class GroupEventConditionForm(ModelForm):

@@ -1188,3 +1188,61 @@ html:has(dialog.ui-sheet[open]) {
     }
   }
 }
+
+// ---------------------------------------------------------- NumberStepper
+.ui-stepper {
+  display: flex;
+  width: 148px;
+  border: 1px solid $color-slate-300;
+  border-radius: $ui-radius-field;
+  overflow: hidden;
+  background: $color-white;
+
+  &:focus-within {
+    border-color: $ui-focus-color;
+    box-shadow: $ui-focus-ring;
+  }
+
+  button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: $ui-control-height;
+    height: $ui-control-height;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: $color-blue-primary-dark;
+    cursor: pointer;
+
+    &:focus-visible {
+      outline: 2px solid $ui-focus-color;
+      outline-offset: -2px;
+    }
+
+    &:disabled {
+      opacity: 0.35;
+      cursor: not-allowed;
+    }
+  }
+
+  input {
+    width: 100%;
+    min-width: 0;
+    height: $ui-control-height;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-inline: 1px solid $color-slate-200;
+    border-radius: 0;
+    outline: 0;
+    box-shadow: none;
+    background: none;
+    text-align: center;
+    font-family: $font-family-primary;
+    font-size: $font-size-m;
+    font-weight: $font-weight-medium;
+  }
+}

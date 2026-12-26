@@ -4,7 +4,7 @@ import json
 import re
 from datetime import timedelta
 
-from flask import abort, request, url_for
+from flask import abort, jsonify, request, url_for
 from flask_login import current_user
 from marshmallow import fields
 from sqlalchemy import and_, func, or_
@@ -26,7 +26,13 @@ from collectives.models import (
     User,
     db,
 )
-from collectives.utils.access import valid_user
+from collectives.utils.access import confidentiality_agreement, user_is, valid_user
+from collectives.utils.event_editor import (
+    items_to_json,
+    load_contents,
+    price_condition_titles,
+    questions_to_json,
+)
 from collectives.utils.time import current_time, parse_api_date
 
 
@@ -348,6 +354,47 @@ def autocomplete_event():
 
     content = AutocompleteEventSchema().dumps(found_events, many=True)
     return content, 200, {"content-type": "application/json"}
+
+
+@blueprint.route("/event/<int:event_id>/content")
+@valid_user(True)
+@confidentiality_agreement(True)
+@user_is("can_create_events", True)
+def event_editor_content(event_id: int):
+    """API endpoint to copy the prices and questions of an event in the editor.
+
+    :param event_id: Primary key of the copied event.
+    :param int target: Id of the edited event, if already saved. Price conditions
+                       on the copied event then refer to it.
+    :return: JSON with the ``start`` of the copied event, its ``items`` and
+        ``questions``.
+    """
+    event = db.session.get(Event, event_id)
+    if event is None:
+        abort(404)
+
+    items, questions = load_contents(event)
+    titles = price_condition_titles(items)
+    content = items_to_json(items, titles, copy=True)
+
+    target = db.session.get(Event, request.args.get("target", 0, type=int))
+    if target is not None and target.has_edit_rights(current_user):
+        conditions = (
+            condition
+            for item in content
+            for price in item["prices"]
+            for condition in price["restrictions"]
+        )
+        for condition in conditions:
+            if condition.get("eventId") == event.id:
+                condition["eventId"] = target.id
+                condition["eventTitle"] = target.title
+
+    return jsonify(
+        start=event.start.isoformat(timespec="minutes"),
+        items=content,
+        questions=questions_to_json(questions, copy=True),
+    )
 
 
 def _get_answer_registration_status(answer: QuestionAnswer) -> str:

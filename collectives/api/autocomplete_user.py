@@ -9,12 +9,13 @@ import json
 from flask import request
 from flask_login import current_user
 from sqlalchemy import and_, func
-from sqlalchemy.orm import Query
+from sqlalchemy.orm import Query, selectinload
 
 from collectives.api.common import blueprint
 from collectives.api.schemas import UserIdentitySchema
 from collectives.models import EventType, Role, RoleIds, User, db
 from collectives.utils.access import confidentiality_agreement, user_is, valid_user
+from collectives.utils.event_editor import leader_to_json
 from collectives.utils.profile_token import profile_token
 
 
@@ -128,7 +129,8 @@ def autocomplete_available_leaders():
     """API endpoint to list available leaders for autocomplete. In contrast with the
     previous function this also includes leaders that have never led any event.
 
-    At least 2 characters are required to make a name search.
+    At least 2 characters are required to make a name search. Used by the event
+    editor.
 
     :param string q: Search string.
     :param int l: Maximum number of returned items.
@@ -138,7 +140,7 @@ def autocomplete_available_leaders():
     :param int etype: Id of event type
     :return: A tuple:
 
-        - JSON containing information describe in AutocompleteUserSchema
+        - JSON list of leaders, see :py:func:`collectives.utils.event_editor.leader_to_json`
         - HTTP return code : 200
         - additional header (content as JSON)
     :rtype: (string, int, dict)
@@ -150,7 +152,7 @@ def autocomplete_available_leaders():
     else:
         limit = request.args.get("l", default=8, type=int)
 
-        query = _make_autocomplete_query(pattern)
+        query = _make_autocomplete_query(pattern).options(selectinload(User.roles))
         event_type = db.session.get(
             EventType, request.args.get("etype", type=int, default=0)
         )
@@ -169,5 +171,5 @@ def autocomplete_available_leaders():
 
         found_users = query.limit(limit)
 
-    content = json.dumps(AutocompleteUserSchema(many=True).dump(found_users))
+    content = json.dumps([leader_to_json(user) for user in found_users])
     return content, 200, {"content-type": "application/json"}

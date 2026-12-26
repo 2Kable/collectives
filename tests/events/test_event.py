@@ -22,7 +22,13 @@ from collectives.models import (
 )
 from collectives.models.user_group import GroupEventCondition, UserGroup
 from collectives.utils.time import current_time
-from tests import utils
+from tests.events.editor_utils import (
+    editor_draft,
+    errors,
+    in_days,
+    new_draft,
+    save,
+)
 from tests.fixtures.user import promote_user
 from tests.mock.config import configuration_override
 
@@ -237,46 +243,24 @@ def test_crawler(client, event):
 
 def test_event_creation(leader_client):
     """Test regular event creation by a leader"""
-    response = leader_client.get("/collectives/add")
-    assert response.status_code == 200
+    description = "**Lorem ipsum** dolor sit amet, consectetur adipiscing elit."
+    draft = new_draft(
+        leader_client,
+        numSlots=5,
+        numOnlineSlots=4,
+        numWaitingList=5,
+        registrationOpen=in_days(-5),
+        registrationClose=in_days(5),
+        description=description,
+        tagIds=[6],
+    )
+    response = save(leader_client, "/collectives/add", draft)
+    assert response.status_code == 200, response.text
 
-    now = current_time()
-    alpinisme = ActivityType.query.filter_by(name="Alpinisme").first()
-    data = {
-        "update_activity": "0",
-        "event_type_id": "1",
-        "single_activity_type": alpinisme.id,
-        "leader_actions-0-leader_id": leader_client.user.id,
-        "main_leader_id": leader_client.user.id,
-        "add_leader": "0",
-        "update_leaders": "0",
-        "title": "Test collectives",
-        "status": int(EventStatus.Confirmed),
-        "num_slots": "5",
-        "start": (now + timedelta(days=10)).strftime("%Y-%m-%d %X"),
-        "end": (now + timedelta(days=10, hours=3)).strftime("%Y-%m-%d %X"),
-        "num_online_slots": "4",
-        "num_waiting_list": "5",
-        "registration_open_time": (now - timedelta(days=5)).strftime("%Y-%m-%d %X"),
-        "registration_close_time": (now + timedelta(days=5)).strftime("%Y-%m-%d %X"),
-        "description": """**Lorem ipsum** dolor sit amet, consectetur adipiscing elit.
-                                Cras sodales ut ipsum sit amet ultrices. Curabitur aliquet
-                                id dolor et maximus. Praesent iaculis pretium orci vitae
-                                laoreet. Phasellus laoreet iaculis justo, in vulputate augue
-                                bibendum et. _Vestibulum dapibus_ posuere sagittis. Praesent
-                                commodo facilisis orci. Sed a volutpat ex. Donec in quam ornare,
-                                tempus orci in, semper nisl.""",
-        "tag_list": "6",
-        "search_terms": "",
-        "duplicate_event": "",
-        "parent_event_id": "",
-        "edit_session_id": "ef32c979-57f6-48f8-a8d5-753050ff2f54",
-    }
-    response = leader_client.post("/collectives/add", data=data, follow_redirects=True)
+    response = leader_client.get(response.json["url"], follow_redirects=True)
     assert response.status_code == 200
-    assert "collectives/add" not in response.request.path
-    assert data["title"] in response.text
-    assert f"Inscrits 0 / {data['num_slots']}" in response.text
+    assert draft["title"] in response.text
+    assert "Inscrits 0 / 5" in response.text
     assert "Alpinisme" in response.text
     assert "Handicaf" in response.text
     assert "<strong>Lorem ipsum</strong>" in response.text
@@ -286,37 +270,8 @@ def test_draft_event_notification_sent_by_default(
     leader_client, mail_success_monkeypatch
 ):
     """Test that notification is sent when creating a draft event (default config)"""
-    response = leader_client.get("/collectives/add")
-    assert response.status_code == 200
-
-    now = current_time()
-    alpinisme = ActivityType.query.filter_by(name="Alpinisme").first()
-    data = {
-        "update_activity": "0",
-        "event_type_id": "1",
-        "single_activity_type": alpinisme.id,
-        "leader_actions-0-leader_id": leader_client.user.id,
-        "main_leader_id": leader_client.user.id,
-        "add_leader": "0",
-        "update_leaders": "0",
-        "title": "Test draft event",
-        "status": int(EventStatus.Pending),
-        "num_slots": "5",
-        "start": (now + timedelta(days=10)).strftime("%Y-%m-%d %X"),
-        "end": (now + timedelta(days=10, hours=3)).strftime("%Y-%m-%d %X"),
-        "num_online_slots": "4",
-        "num_waiting_list": "5",
-        "registration_open_time": (now - timedelta(days=5)).strftime("%Y-%m-%d %X"),
-        "registration_close_time": (now + timedelta(days=5)).strftime("%Y-%m-%d %X"),
-        "description": "Test draft event description",
-        "tag_list": "6",
-        "search_terms": "",
-        "duplicate_event": "",
-        "parent_event_id": "",
-        "edit_session_id": "test-draft-default",
-    }
-    response = leader_client.post("/collectives/add", data=data, follow_redirects=True)
-    assert response.status_code == 200
+    draft = new_draft(leader_client, title="Test draft event", status="Pending")
+    assert save(leader_client, "/collectives/add", draft).status_code == 200
     mails_to_activity = mail_success_monkeypatch.sent_to("dev-collectives@cafannecy.fr")
     assert len(mails_to_activity) == 1
     assert "Test draft event" in mails_to_activity[0]["message"]
@@ -328,74 +283,16 @@ def test_draft_event_create_notification_not_sent_if_disabled_by_config(
 ):
     """Test that no notification is sent when creating a draft event when config.NEW_EVENT_NOTIFICATION_ON_CONFIRM is True"""
     configuration_override("NEW_EVENT_NOTIFICATION_ON_CONFIRM", True)
-    response = leader_client.get("/collectives/add")
-    assert response.status_code == 200
-
-    now = current_time()
-    alpinisme = ActivityType.query.filter_by(name="Alpinisme").first()
-    data = {
-        "update_activity": "0",
-        "event_type_id": "1",
-        "single_activity_type": alpinisme.id,
-        "leader_actions-0-leader_id": leader_client.user.id,
-        "main_leader_id": leader_client.user.id,
-        "add_leader": "0",
-        "update_leaders": "0",
-        "title": "Test draft event with config",
-        "status": int(EventStatus.Pending),
-        "num_slots": "5",
-        "start": (now + timedelta(days=10)).strftime("%Y-%m-%d %X"),
-        "end": (now + timedelta(days=10, hours=3)).strftime("%Y-%m-%d %X"),
-        "num_online_slots": "4",
-        "num_waiting_list": "5",
-        "registration_open_time": (now - timedelta(days=5)).strftime("%Y-%m-%d %X"),
-        "registration_close_time": (now + timedelta(days=5)).strftime("%Y-%m-%d %X"),
-        "description": "Test draft event description",
-        "tag_list": "6",
-        "search_terms": "",
-        "duplicate_event": "",
-        "parent_event_id": "",
-        "edit_session_id": "test-draft-config-disabled",
-    }
+    draft = new_draft(leader_client, status="Pending")
     initial_mail_count = mail_success_monkeypatch.sent_mail_count()
-    response = leader_client.post("/collectives/add", data=data, follow_redirects=True)
-    assert response.status_code == 200
+    assert save(leader_client, "/collectives/add", draft).status_code == 200
     assert mail_success_monkeypatch.sent_mail_count() == initial_mail_count
 
 
 def test_confirmed_event_notification(leader_client, mail_success_monkeypatch):
     """Test that notification is sent when creating a confirmed event"""
-    response = leader_client.get("/collectives/add")
-    assert response.status_code == 200
-
-    now = current_time()
-    alpinisme = ActivityType.query.filter_by(name="Alpinisme").first()
-    data = {
-        "update_activity": "0",
-        "event_type_id": "1",
-        "single_activity_type": alpinisme.id,
-        "leader_actions-0-leader_id": leader_client.user.id,
-        "main_leader_id": leader_client.user.id,
-        "add_leader": "0",
-        "update_leaders": "0",
-        "title": "Test confirmed event",
-        "status": int(EventStatus.Confirmed),
-        "num_slots": "5",
-        "start": (now + timedelta(days=10)).strftime("%Y-%m-%d %X"),
-        "end": (now + timedelta(days=10, hours=3)).strftime("%Y-%m-%d %X"),
-        "num_online_slots": "4",
-        "num_waiting_list": "5",
-        "registration_open_time": (now - timedelta(days=5)).strftime("%Y-%m-%d %X"),
-        "registration_close_time": (now + timedelta(days=5)).strftime("%Y-%m-%d %X"),
-        "description": "Test confirmed event description",
-        "tag_list": "6",
-        "search_terms": "",
-        "duplicate_event": "",
-        "parent_event_id": "",
-        "edit_session_id": "test-confirmed-event",
-    }
-    response = leader_client.post("/collectives/add", data=data, follow_redirects=True)
-    assert response.status_code == 200
+    draft = new_draft(leader_client, title="Test confirmed event")
+    assert save(leader_client, "/collectives/add", draft).status_code == 200
     mails_to_activity = mail_success_monkeypatch.sent_to("dev-collectives@cafannecy.fr")
     assert len(mails_to_activity) == 1
     assert "Test confirmed event" in mails_to_activity[0]["message"]
@@ -404,39 +301,22 @@ def test_confirmed_event_notification(leader_client, mail_success_monkeypatch):
 
 def test_event_modification(event, leader_client):
     """Test various event modifications."""
-    response = leader_client.get(f"/collectives/{event.id}/edit")
-    assert response.status_code == 200
+    url = f"/collectives/{event.id}/edit"
+    draft = editor_draft(leader_client, url)
 
-    data = utils.load_data_from_form(response.text, "form_edit_event")
-    data["status"] = int(EventStatus.Cancelled)
-    response = leader_client.post(
-        f"/collectives/{event.id}/edit", data=data, follow_redirects=True
-    )
-    assert response.status_code == 200
-    assert f"collectives/{event.id}-" in response.request.path, (
-        "There is an error in request"
-    )
-    assert "Annulée" in response.text
+    for status, label in (("Cancelled", "Annulée"), ("Pending", "En attente")):
+        draft["status"] = status
+        response = save(leader_client, url, draft)
+        assert response.status_code == 200, response.text
+        assert f"collectives/{event.id}-" in response.json["url"]
+        page = leader_client.get(response.json["url"], follow_redirects=True).text
+        assert label in page
 
-    data["status"] = int(EventStatus.Pending)
-    response = leader_client.post(
-        f"/collectives/{event.id}/edit", data=data, follow_redirects=True
-    )
-    assert response.status_code == 200
-    assert f"collectives/{event.id}-" in response.request.path, (
-        "There is an error in request"
-    )
-    assert "En attente" in response.text
-
-    data["description"] = "New **description** for you"
-    response = leader_client.post(
-        f"/collectives/{event.id}/edit", data=data, follow_redirects=True
-    )
-    assert response.status_code == 200
-    assert f"collectives/{event.id}-" in response.request.path, (
-        "There is an error in request"
-    )
-    assert "New <strong>description</strong> for you" in response.text
+    draft["description"] = "New **description** for you"
+    response = save(leader_client, url, draft)
+    assert response.status_code == 200, response.text
+    page = leader_client.get(response.json["url"], follow_redirects=True).text
+    assert "New <strong>description</strong> for you" in page
 
 
 def test_draft_to_confirmed_sends_notification_with_config(
@@ -444,33 +324,23 @@ def test_draft_to_confirmed_sends_notification_with_config(
 ):
     """Test that modifying a draft event to confirmed sends a notification when config is enabled"""
     configuration_override("NEW_EVENT_NOTIFICATION_ON_CONFIRM", True)
-    response = leader_client.get(f"/collectives/{event.id}/edit")
-    assert response.status_code == 200
-
-    data = utils.load_data_from_form(response.text, "form_edit_event")
-    data["status"] = int(EventStatus.Pending)
-    response = leader_client.post(
-        f"/collectives/{event.id}/edit", data=data, follow_redirects=True
-    )
-    assert response.status_code == 200
+    url = f"/collectives/{event.id}/edit"
+    draft = editor_draft(leader_client, url)
+    draft["status"] = "Pending"
+    assert save(leader_client, url, draft).status_code == 200
 
     initial_mail_count = mail_success_monkeypatch.sent_mail_count()
 
-    response = leader_client.get(f"/collectives/{event.id}/edit")
-    assert response.status_code == 200
-    data = utils.load_data_from_form(response.text, "form_edit_event")
-    data["status"] = int(EventStatus.Confirmed)
-    response = leader_client.post(
-        f"/collectives/{event.id}/edit", data=data, follow_redirects=True
-    )
-    assert response.status_code == 200
+    draft = editor_draft(leader_client, url)
+    draft["status"] = "Confirmed"
+    assert save(leader_client, url, draft).status_code == 200
     assert mail_success_monkeypatch.sent_mail_count() == initial_mail_count + 1
     mails_to_activity = mail_success_monkeypatch.sent_to("dev-collectives@cafannecy.fr")
     assert len(mails_to_activity) == 1
     assert "En attente" not in mails_to_activity[0]["subject"]
 
 
-def test_event_duplication(leader_client, paying_event):
+def test_event_duplication(leader_client, paying_event, enable_payment):
     """Test the event duplication functionnality"""
 
     # Add a question to check that it will be correctly duplicated
@@ -486,17 +356,17 @@ def test_event_duplication(leader_client, paying_event):
     )
     db.session.commit()
 
-    response = leader_client.get(f"/collectives/{paying_event.id}/duplicate")
-    assert response.status_code == 200
-
-    data = utils.load_data_from_form(response.text, "form_edit_event")
-    now = current_time()
-    data["start"] = (now + timedelta(days=33)).strftime("%Y-%m-%d %X")
-    data["end"] = (now + timedelta(days=33, hours=3)).strftime("%Y-%m-%d %X")
-    response = leader_client.post("/collectives/add", data=data)
-    assert response.status_code == 302
-    new_id = re.search(r"/collectives/([0-9]+)", response.location)[1]
-    new_event = db.session.get(Event, new_id)
+    draft = editor_draft(leader_client, f"/collectives/{paying_event.id}/duplicate")
+    assert draft["start"] is None
+    assert draft["items"][0]["id"] is None
+    draft["start"] = in_days(33)
+    draft["end"] = in_days(33, 11)
+    draft["registrationOpen"] = in_days(-5)
+    draft["registrationClose"] = in_days(5)
+    response = save(leader_client, "/collectives/add", draft)
+    assert response.status_code == 200, response.text
+    new_id = re.search(r"/collectives/([0-9]+)", response.json["url"])[1]
+    new_event = db.session.get(Event, int(new_id))
 
     attributes = [
         "title",
@@ -504,8 +374,6 @@ def test_event_duplication(leader_client, paying_event):
         "photo",
         "num_slots",
         "num_online_slots",
-        "registration_open_time",
-        "registration_close_time",
         "status",
         "leaders",
         "main_leader",
@@ -701,19 +569,19 @@ def test_event_condition_title_is_escaped_in_script(leader_client, event, event2
 
 def test_event_license_seniority_restriction(event, leader_client):
     """Test setting, displaying and removing a license seniority restriction."""
-    response = leader_client.get(f"/collectives/{event.id}/edit")
-    assert response.status_code == 200
-    assert "ancienneté maximale" in response.text.lower()
-    assert "indiquez 1" in response.text
+    url = f"/collectives/{event.id}/edit"
+    draft = editor_draft(leader_client, url)
 
-    data = utils.load_data_from_form(response.text, "form_edit_event")
-    data["user_group-license_max_seniority"] = "0"
-    data["user_group-license_seniority_mode"] = "0"
-    response = leader_client.post(
-        f"/collectives/{event.id}/edit", data=data, follow_redirects=True
-    )
-    assert response.status_code == 200
-    assert "nouveaux adhérents de la saison" in response.text
+    def restrict(max_seniority, invert):
+        draft["restrictions"] = [
+            {"kind": "seniority", "invert": invert, "maxSeniority": max_seniority}
+        ]
+        return save(leader_client, url, draft)
+
+    response = restrict(0, False)
+    assert response.status_code == 200, response.text
+    page = leader_client.get(response.json["url"], follow_redirects=True).text
+    assert "nouveaux adhérents de la saison" in page
 
     db.session.refresh(event)
     conditions = event.user_group.license_seniority_conditions
@@ -721,41 +589,24 @@ def test_event_license_seniority_restriction(event, leader_client):
     assert conditions[0].max_seniority == 0
     assert not conditions[0].invert
 
-    # Editing updates the existing condition
-    data["user_group-license_max_seniority"] = "2"
-    data["user_group-license_seniority_mode"] = "1"
-    response = leader_client.post(
-        f"/collectives/{event.id}/edit", data=data, follow_redirects=True
-    )
-    assert response.status_code == 200
+    assert restrict(2, True).status_code == 200
     db.session.refresh(event)
     conditions = event.user_group.license_seniority_conditions
     assert len(conditions) == 1
     assert conditions[0].max_seniority == 2
     assert conditions[0].invert
 
-    # A negative seniority is refused
-    data["user_group-license_max_seniority"] = "-1"
-    response = leader_client.post(f"/collectives/{event.id}/edit", data=data)
+    # A negative seniority or no seniority at all is refused
+    assert errors(restrict(-1, False)) == {"restrictions"}
+    response = restrict(None, False)
+    assert "Indiquez l'ancienneté maximale" in response.json["errors"][0]["message"]
     db.session.refresh(event)
     assert event.user_group.license_seniority_conditions[0].max_seniority == 2
 
-    # A restriction without seniority is refused
-    data["user_group-license_max_seniority"] = ""
-    response = leader_client.post(f"/collectives/{event.id}/edit", data=data)
-    assert "Indiquez l&#39;ancienneté maximale" in response.text
+    draft["restrictions"] = []
+    assert save(leader_client, url, draft).status_code == 200
     db.session.refresh(event)
-    assert event.user_group.license_seniority_conditions[0].max_seniority == 2
-
-    # Selecting "no restriction" removes it, whatever the seniority field holds
-    data["user_group-license_max_seniority"] = "2"
-    data["user_group-license_seniority_mode"] = ""
-    response = leader_client.post(
-        f"/collectives/{event.id}/edit", data=data, follow_redirects=True
-    )
-    assert response.status_code == 200
-    db.session.refresh(event)
-    assert event.user_group is None or not event.user_group.has_conditions()
+    assert event.user_group is None
 
 
 def test_event_index_react_island(user1_client):

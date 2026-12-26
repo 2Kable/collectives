@@ -143,9 +143,7 @@ def edit_prices(event_id):
                 if event.registrations and not event.requires_payment():
                     # Event was free, it is now paid.
                     # Switch all existing registrations back to 'PaymentPending'
-                    for registration in event.registrations:
-                        if registration.status.is_valid():
-                            registration.status = RegistrationStatus.PaymentPending
+                    event.set_registrations_pending_payment()
                     flash(
                         "L'événement est devenu payant ; les inscriptions existantes sont "
                         "passées 'en attente'. Elles ne seront validées qu'après paiement "
@@ -207,9 +205,7 @@ def edit_prices(event_id):
                             price.start_date = price_form.start_date.data
                             price.end_date = price_form.end_date.data
                             price.max_uses = price_form.max_uses.data or None
-                            if price.amount != price_form.amount.data:
-                                price.amount = price_form.amount.data
-                                price.update_time = current_time()
+                            price.set_amount(price_form.amount.data)
 
                             if price.user_group is None:
                                 price.user_group = UserGroup()
@@ -232,10 +228,7 @@ def edit_prices(event_id):
                 # If all items have been deleted, the event is now free
                 # Transition all registration in "PaymentPending" state to "Active"
                 if event.registrations and not event.requires_payment():
-                    for registration in event.registrations:
-                        if registration.status == RegistrationStatus.PaymentPending:
-                            registration.status = RegistrationStatus.Active
-                            db.session.add(registration)
+                    event.confirm_registrations_pending_payment()
                     flash(
                         "L'événement est devenu gratuit ; les inscriptions existantes en attente"
                         " de paiement sont passées 'confirmées'. ",

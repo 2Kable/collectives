@@ -19,6 +19,20 @@ class EventPaymentMixin:
         :rtype: bool"""
         return any(self.payment_items)
 
+    def set_registrations_pending_payment(self):
+        """Switches the valid registrations to ``PaymentPending``, when a free event
+        becomes paid."""
+        for registration in self.registrations:
+            if registration.status.is_valid():
+                registration.status = RegistrationStatus.PaymentPending
+
+    def confirm_registrations_pending_payment(self):
+        """Activates the registrations waiting for a payment, when a paid event
+        becomes free."""
+        for registration in self.registrations:
+            if registration.status == RegistrationStatus.PaymentPending:
+                registration.status = RegistrationStatus.Active
+
     def is_pending_payment(self, user):
         """Check if a user has registration pending payment this event.
 

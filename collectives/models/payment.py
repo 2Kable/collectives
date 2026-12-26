@@ -315,6 +315,16 @@ class ItemPrice(db.Model):
 
         return copy
 
+    def set_amount(self, amount: Decimal):
+        """Changes the charged amount, keeping track of the date of the change.
+
+        :param amount: New amount in euros
+        """
+        if self.amount == amount:
+            return
+        self.amount = amount
+        self.update_time = current_time()
+
     def total_use_count(self):
         """
         Total number of times this price has been used,

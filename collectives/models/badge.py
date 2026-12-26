@@ -212,6 +212,45 @@ class BadgeIds(ChoiceEnum):
         """
         return self.levels(include_deprecated=True, activity_id=activity_id).get(level)
 
+    def validate_level(
+        self, level: int | None, activity_id: int | None
+    ) -> tuple[int | None, int | None]:
+        """Checks the level chosen for a condition on this badge.
+
+        :param level: Chosen level, if any.
+        :param activity_id: Chosen activity, if any.
+        :return: The level and the activity to store.
+        :raises ValueError: With a message for the user if the level is refused.
+        """
+        levels = self.levels()
+        if not levels and not self.requires_level():
+            # No meaningful levels for this badge, ignore
+            return None, activity_id
+
+        if not level:
+            if self.requires_level():
+                raise ValueError(f"Le badge {self.display_name()} doit être précisé")
+            return None, activity_id
+
+        level = int(level)
+        if level not in levels:
+            raise ValueError(f"Niveau invalide pour le badge {self.display_name()}")
+
+        level_desc = levels[level]
+        if level_desc.activity_id is not None and not activity_id:
+            activity_id = level_desc.activity_id
+
+        if not level_desc.is_compatible_with_activity(activity_id):
+            activity = (
+                db.session.get(ActivityType, activity_id) if activity_id else None
+            )
+            name = activity.name if activity else "N'importe quelle activité"
+            raise ValueError(
+                f"Le choix '{level_desc.name}' est incompatible avec l'activité "
+                f"sélectionnée '{name}'"
+            )
+        return level, activity_id
+
     @classmethod
     def js_levels(
         cls,

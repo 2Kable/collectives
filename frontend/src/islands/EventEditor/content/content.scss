@@ -1,0 +1,341 @@
+// Layout of the content sections of the event editor. Colours and heights of
+// the fields and buttons come from the shared components.
+@import "@styles/variables/index";
+
+.ec-stack output {
+  display: block;
+}
+
+.ec-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+
+  p {
+    margin: 0;
+  }
+}
+
+.ec-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr));
+  gap: 12px;
+  align-items: start;
+
+  > .ec-wide {
+    grid-column: 1 / -1;
+  }
+}
+
+.ec-box {
+  min-width: 0;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid $color-slate-200;
+  border-radius: $ui-radius-field;
+  background: $color-white;
+
+  &--open {
+    border-color: $color-blue-primary-dark;
+  }
+}
+
+.ec-group {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+
+  > legend {
+    padding: 0 0 6px;
+    font-size: $font-size-xs;
+    font-weight: $font-weight-bold;
+  }
+}
+
+.ec-head,
+.ec-row,
+.ec-line,
+.ec-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ec-head {
+  justify-content: space-between;
+}
+
+// The button lines up with the field, under its label
+.ec-row {
+  align-items: flex-end;
+
+  > .ui-field {
+    flex: 1;
+  }
+}
+
+.ec-line,
+.ec-actions {
+  flex-wrap: wrap;
+}
+
+.ec-line + .ec-line {
+  border-top: 1px solid $color-slate-200;
+  padding-top: 8px;
+}
+
+.ec-grow {
+  flex: 1 1 140px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ec-buttons {
+  display: flex;
+  margin-left: auto;
+}
+
+.ec-amount {
+  white-space: nowrap;
+}
+
+.ec-help {
+  color: $color-slate-600;
+  font-size: $font-size-xs;
+  font-weight: $font-weight-default;
+}
+
+.ec-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: $ui-control-height;
+}
+
+.ec-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.ec-list,
+.ec-results {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+ul.ec-list.ec-box {
+  padding: 8px 12px;
+}
+
+.ec-results {
+  max-height: 280px;
+  overflow: auto;
+
+  button {
+    display: grid;
+    width: 100%;
+    min-height: $ui-control-height;
+    padding: 8px 12px;
+    border: 1px solid $color-slate-200;
+    border-radius: $ui-radius-field;
+    background: $color-white;
+    text-align: left;
+    cursor: pointer;
+
+    &:hover {
+      background: $color-blue-50;
+    }
+  }
+}
+
+.ec-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.ec-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-height: $ui-control-height;
+  margin: 0;
+  padding: 6px 14px;
+  border: 1px solid $color-slate-300;
+  border-radius: $ui-radius-round;
+  background: $color-white;
+  color: $color-gray-dark;
+  font-family: $font-family-primary;
+  font-size: $font-size-s;
+  text-align: left;
+  cursor: pointer;
+
+  &[aria-pressed="true"] {
+    border-color: $color-blue-primary-dark;
+    background: $color-blue-primary-dark;
+    color: $color-white;
+  }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+}
+
+.ec-disclosure {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: $ui-control-height;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: $color-blue-primary-dark;
+  font-family: $font-family-primary;
+  font-size: $font-size-s;
+  font-weight: $font-weight-medium;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ec-pill,
+.ec-disclosure,
+.ec-results button {
+  &:focus-visible {
+    outline: 2px solid $ui-focus-color;
+    outline-offset: 2px;
+  }
+}
+
+.ec-steps {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  margin: 0;
+  padding-left: 20px;
+  list-style: decimal;
+}
+
+// ------------------------------------------------------------ Markdown editor
+.ec-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+
+  &--full {
+    position: fixed;
+    inset: 0;
+    z-index: 1100;
+    align-content: start;
+    overflow: auto;
+    padding: 12px;
+    background: $color-white;
+
+    textarea {
+      min-height: 60vh;
+    }
+  }
+}
+
+.ec-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  border: 1px solid $color-slate-200;
+  border-radius: $ui-radius-field;
+  background: $color-slate-50;
+}
+
+// Letters for the formats PrimeIcons does not draw
+.ec-glyph {
+  font-family: $font-family-primary;
+  font-style: normal;
+
+  &--bold::before {
+    content: "G";
+    font-weight: $font-weight-bold;
+  }
+
+  &--italic::before {
+    content: "I";
+    font-style: italic;
+  }
+
+  &--strike::before {
+    content: "S";
+    text-decoration: line-through;
+  }
+
+  &--heading::before {
+    content: "T";
+    font-weight: $font-weight-bold;
+  }
+
+  &--ordered::before {
+    content: "1.";
+  }
+}
+
+.ec-panes {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+
+  &--both {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  }
+}
+
+.ec-preview {
+  min-width: 0;
+  min-height: 120px;
+  padding: 12px 14px;
+  border: 1px solid $color-slate-300;
+  border-radius: $ui-radius-field;
+  overflow-x: auto;
+  overflow-wrap: anywhere;
+
+  img {
+    max-width: 100%;
+  }
+
+  pre {
+    white-space: pre-wrap;
+  }
+
+  ul {
+    list-style: disc;
+    padding-left: 20px;
+  }
+
+  ol {
+    list-style: decimal;
+    padding-left: 20px;
+  }
+
+  td,
+  th {
+    padding: 4px 8px;
+    border: 1px solid $color-slate-200;
+  }
+}
+
+// The kit switch is 40 px high: touch targets are 44
+.ec-stack .ui-switch {
+  min-height: $ui-control-height;
+}

@@ -4,7 +4,6 @@ from datetime import datetime
 
 import pytest
 
-from collectives.forms import EventForm
 from collectives.models import Registration, RegistrationLevels, RegistrationStatus, db
 from collectives.utils.time import current_time
 
@@ -102,12 +101,6 @@ def test_model_rejects_invalid_link(event):
         event.whatsapp_invite_link = "javascript:alert(1)"
     event.whatsapp_invite_link = ""
     assert event.whatsapp_invite_link is None
-
-
-def test_event_form_does_not_expose_link():
-    """The event edition form cannot write the link, bypassing its own form"""
-    assert hasattr(EventForm, "title")
-    assert not hasattr(EventForm, "whatsapp_invite_link")
 
 
 def test_remove_ignores_invalid_field(enable_whatsapp_groups, leader_client, event):

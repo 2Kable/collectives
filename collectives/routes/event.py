@@ -5,12 +5,14 @@ This modules contains the /event Blueprint
 
 # pylint: disable=too-many-lines
 import builtins
+import json
 from datetime import timedelta
-from typing import List, Set, Tuple
+from typing import List
 
 from flask import (
     Blueprint,
     abort,
+    current_app,
     flash,
     jsonify,
     redirect,
@@ -22,7 +24,6 @@ from flask import (
 from flask_login import current_user
 from markupsafe import Markup
 from sqlalchemy.orm import joinedload, selectinload
-from werkzeug.datastructures import CombinedMultiDict
 
 from collectives.email_templates import (
     send_cancelled_event_notification,
@@ -32,7 +33,7 @@ from collectives.email_templates import (
     send_unregister_notification,
     send_update_waiting_list_notification,
 )
-from collectives.forms import EventForm, RegistrationForm, photos
+from collectives.forms import RegistrationForm
 from collectives.forms.event import PaymentItemChoiceForm, WhatsappLinkForm
 from collectives.forms.question import QuestionAnswersForm
 from collectives.models import (
@@ -53,6 +54,7 @@ from collectives.models import (
     User,
     UserGroup,
     db,
+    photos,
 )
 from collectives.models.event import (
     DuplicateRegistrationError,
@@ -63,8 +65,10 @@ from collectives.models.question import QuestionAnswer
 from collectives.models.user_group import GroupEventCondition
 from collectives.routes.auth import get_bad_phone_message, login_manager
 from collectives.utils import export
-from collectives.utils.access import confidentiality_agreement, valid_user
+from collectives.utils.access import confidentiality_agreement, user_is, valid_user
 from collectives.utils.crawlers import crawlers_catcher, is_crawler
+from collectives.utils.event_editor import event_editor_props
+from collectives.utils.event_save import InvalidDraft, apply_draft
 from collectives.utils.misc import sanitize_file_name
 from collectives.utils.render_markdown import markdown_to_html
 from collectives.utils.time import current_time
@@ -75,120 +79,6 @@ blueprint = Blueprint("event", __name__, url_prefix="/collectives")
 
 This blueprint contains all routes for event display and management
 """
-
-
-def validate_event_leaders(
-    activities: List[ActivityType],
-    leaders: List[User],
-    event_type: EventType,
-    multi_activity_mode: bool,
-) -> bool:
-    """Check whether all activities have a valid leader, display error if not.
-
-    :param bool multi_activity_mode: If `False`, check that all `leaders` can lead the
-    (single) activitie in `activities`. If `True`, check that each activity in
-    `activities` can be lead by one of the `leaders`.
-    :param activities: List of activities to check.
-    :param leaders: List of leaders.
-    :return: whether all tests succeeded
-    """
-
-    if current_user.is_moderator():
-        return True
-
-    if multi_activity_mode:
-        if not any(leaders):
-            flash("Au moins un encadrant doit être défini")
-            return False
-        if current_user.is_moderator():
-            return True
-
-        problems = event_activities_without_leaders(activities, leaders, event_type)
-
-        if len(problems) == 0:
-            return True
-        if len(problems) == 1:
-            flash(
-                f"Aucun encadrant valide n'a été défini pour l'activité {problems[0].name}"
-            )
-        else:
-            names = [a.name for a in problems]
-            flash(
-                f"Aucun encadrant valide n'a été défini pour les activités {', '.join(names)}"
-            )
-        return False
-
-    # Single activity mode
-    # Checks whether all leaders can lead this activity
-    if len(activities) != 1:
-        flash("Une seule activité doit être définie", "error")
-
-    problems = [
-        leader for leader in leaders if not leader.can_lead_activity((activities[0]))
-    ]
-    if len(problems) == 0:
-        return True
-    if len(problems) == 1:
-        flash(
-            f"{problems[0].full_name()} ne peut pas encadrer l'activité {activities[0].name}"
-        )
-    else:
-        names = [u.full_name() for u in problems]
-        flash(
-            f"{', '.join(names)} ne peuvent pas encadrer l'activité {activities[0].name}"
-        )
-    return False
-
-
-def validate_dates_and_slots(event):
-    """Validate event form for dates and events.
-
-    Checks whether the various dates an numbers of slots in the event
-    are valid:
-
-    - Event start is before event end
-    - Registration are set if there is online slots
-    - Registration is before event...
-
-    :return: whether all tests succeeded
-    :rtype: bool
-    """
-    valid = True
-    if not event.starts_before_ends():
-        flash("La date de début doit être antérieure à la date de fin")
-        valid = False
-    if event.num_online_slots > 0 or event.num_waiting_list > 0:
-        if not event.has_defined_registration_date():
-            flash(
-                "Les date de début ou fin d'ouverture ou de fermeture d'inscription ne peuvent "
-                "être nulles si les inscriptions par Internet (et/ou la liste d'attente) "
-                "sont activées."
-            )
-            valid = False
-        else:
-            if not event.opens_before_closes():
-                flash("Les inscriptions internet doivent ouvrir avant de terminer")
-                valid = False
-            if not event.closes_before_starts():
-                # May need to be relaxed for special events. See #159
-                flash(
-                    "Les inscriptions internet doivent se terminer avant le début de l'événement"
-                )
-                valid = False
-            elif not event.opens_before_ends():
-                flash(
-                    "Les inscriptions internet doivent ouvrir avant la fin de l'événement"
-                )
-                valid = False
-        if event.num_slots < event.num_online_slots:
-            flash(
-                "Le nombre de places internet ne doit pas dépasser le nombre de places total"
-            )
-            valid = False
-    elif event.num_online_slots < 0:
-        flash("Le nombre de places par internet ne peut être négatif")
-        valid = False
-    return valid
 
 
 @blueprint.route("/")
@@ -463,165 +353,8 @@ def print_event(event_id):
     )
 
 
-def _prevalidate_leaders_and_activities(
-    form: EventForm,
-) -> Tuple[bool, List[User], List[ActivityType]]:
-    """Validates that the leaders and activity in the form are compatible.
-    Pre-validation checks that event type, activity types and leaders are consistent, but ignores
-    further event properties such as datetime ranges.
-
-    :return: A tuple containing a bool indicating whether processing must continue,
-    and if so, the lists of tentative leaders and activities
-    """
-
-    # Get current activites from form
-    tentative_activities = form.current_activities()
-
-    requires_activity = form.current_event_type().requires_activity
-    if requires_activity and len(tentative_activities) == 0:
-        flash(
-            f"Un événement de type {form.current_event_type().name} requiert au moins une activité",
-            "error",
-        )
-        return (False, [], [])
-
-    # Fetch existing readers leaders minus removed ones
-    previous_leaders = []
-    tentative_leaders = []
-    has_removed_leaders = False
-    for action in form.leader_actions:
-        leader_id = int(action.data["leader_id"])
-
-        leader = db.session.get(User, leader_id)
-        if leader is None or not leader.can_create_events():
-            flash("Encadrant invalide")
-            continue
-
-        previous_leaders.append(leader)
-        if action.data["delete"]:
-            has_removed_leaders = True
-        else:
-            tentative_leaders.append(leader)
-
-    # Set current leaders from submitted form
-    form.set_current_leaders(previous_leaders)
-    form.update_choices()
-
-    # Update activities only
-    # Do not process the remainder of the form
-    if int(form.update_activity.data):
-        # Check that the set of leaders is valid for current activities
-        validate_event_leaders(
-            tentative_activities,
-            previous_leaders,
-            form.current_event_type(),
-            form.multi_activities_mode.data,
-        )
-        return (False, [], [])
-
-    # Add new leader
-    new_leader_id = int(form.add_leader.data)
-    if new_leader_id > 0:
-        leader = db.session.get(User, new_leader_id)
-        if leader is None or not leader.can_create_events():
-            flash("Encadrant invalide")
-        else:
-            tentative_leaders.append(leader)
-
-    # Check that the main leader still exists
-    try:
-        main_leader_id = int(form.main_leader_id.data)
-    except (TypeError, ValueError):
-        main_leader_id = None
-    if not any(l.id == main_leader_id for l in tentative_leaders):
-        flash("Un encadrant responsable doit être défini")
-        return (False, [], [])
-
-    # Update leaders only
-    # Do not process the remainder of the form
-    if has_removed_leaders or int(form.update_leaders.data):
-        # Check that the set of leaders is valid for current activities
-        if validate_event_leaders(
-            tentative_activities,
-            tentative_leaders,
-            form.current_event_type(),
-            form.multi_activities_mode.data,
-        ):
-            form.set_current_leaders(tentative_leaders)
-            form.update_choices()
-            form.setup_leader_actions()
-
-        return (False, [], [])
-
-    return (True, tentative_leaders, tentative_activities)
-
-
-def _postvalidate_leaders_and_activities(
-    form: EventForm,
-    event: Event,
-    existing_activities_set: Set[ActivityType],
-    existing_leaders_set: Set[Event],
-) -> bool:
-    """Validates that the leaders and activities in the form are compatible with other event fields
-
-    :return: Whether validation was successful
-    """
-
-    has_new_activity = any(
-        a not in existing_activities_set for a in event.activity_types
-    )
-    new_leaders_set = set(event.leaders)
-    has_changed_leaders = any(new_leaders_set ^ existing_leaders_set)
-
-    # We have added a new activity or added/removed leaders
-    # Check that the leaders are still valid
-    if has_new_activity or has_changed_leaders:
-        if not validate_event_leaders(
-            event.activity_types,
-            event.leaders,
-            form.current_event_type(),
-            form.multi_activities_mode.data,
-        ):
-            return False
-
-    # For collectives-like event types,
-    # check that leaders don't already lead another activity at this time
-    if form.current_event_type().requires_activity:
-        for leader in event.leaders:
-            if not leader.can_lead_on(event.start, event.end, event.id):
-                flash(f"{leader.full_name()} encadre déjà une activité à cette date")
-                return False
-
-    # Check that we have not removed leaders that we don't have the right to
-    removed_leaders = existing_leaders_set - new_leaders_set
-    for removed_leader in removed_leaders:
-        if not event.can_remove_leader(removed_leader):
-            flash(
-                f"Impossible de supprimer l'encadrant: {removed_leader.full_name()}",
-                "error",
-            )
-            return False
-
-    # Remove registration associated to leaders (#327)
-    if has_changed_leaders:
-        for leader in event.leaders:
-            leader_registrations = event.existing_registrations(leader)
-            if any(leader_registrations):
-                flash(
-                    f"{leader.full_name()} a été désinscrit(e) de l'événement car il/elle a été "
-                    "ajouté(e) comme encadrant(e)."
-                )
-            for registration in leader_registrations:
-                event.registrations.remove(registration)
-
-    return True
-
-
-# pylint: disable=too-many-statements
-
-
-@blueprint.route("/add", methods=["GET", "POST"])
-@blueprint.route("/<int:event_id>/edit", methods=["GET", "POST"])
+@blueprint.route("/add", methods=["GET"])
+@blueprint.route("/<int:event_id>/edit", methods=["GET"])
 @valid_user()
 @confidentiality_agreement()
 def manage_event(event_id=None):
@@ -635,129 +368,74 @@ def manage_event(event_id=None):
         flash("Accès restreint, rôle insuffisant.", "error")
         return redirect(url_for("event.index"))
 
-    event = db.session.get(Event, event_id) if event_id is not None else Event()
+    event = None
+    if event_id is not None:
+        event = db.session.get(Event, event_id)
+        if event is None:
+            flash("Événement inexistant", "error")
+            return redirect(url_for("event.index"))
+        if not event.has_edit_rights(current_user):
+            flash("Accès restreint.", "error")
+            return redirect(url_for("event.index"))
 
-    if event is not None and not event.has_edit_rights(current_user):
-        flash("Accès restreint.", "error")
-        return redirect(url_for("event.index"))
+    return render_template(
+        "event/editor.html",
+        event_editor_props=event_editor_props("edit" if event else "new", event),
+    )
 
-    if request.form:
-        formdata = CombinedMultiDict((request.files, request.form))
-    else:
-        formdata = None
 
-    if event_id is None:
-        form = EventForm(formdata=formdata)
-    else:
-        form = EventForm(formdata=formdata, obj=event)
+@blueprint.route("/add", methods=["POST"])
+@blueprint.route("/<int:event_id>/edit", methods=["POST"])
+@valid_user(api=True)
+@confidentiality_agreement(api=True)
+@user_is("can_create_events", api=True)
+def save_event(event_id=None):
+    """Saves the draft of the event editor, creating or modifying an event.
 
-    if not form.is_submitted():
-        if event_id is None:
-            form.set_default_values()
-        form.setup_leader_actions()
-        return render_template("event/editevent.html", event=event, form=form)
+    The body is multipart: a ``draft`` JSON part and an optional ``photo`` file.
+    Nothing is saved if anything is refused.
 
-    # Extract and pre-validate leaders and activities
-    (
-        prevalidate_ok,
-        tentative_leaders,
-        tentative_activities,
-    ) = _prevalidate_leaders_and_activities(form)
+    :param int event_id: Primary key of the modified event, None to create one.
+    :return: ``{"url": ...}`` of the saved event, or ``{"errors": [...]}`` with
+        the status 422.
+    """
+    event = Event() if event_id is None else db.session.get(Event, event_id)
+    if event is None:
+        abort(404)
+    if not event.has_edit_rights(current_user):
+        abort(403)
 
-    # If prevalidation failed or if partial update buttons have been clicked, stop here
-    if not prevalidate_ok:
-        return render_template("event/editevent.html", event=event, form=form)
-
-    # Run custom validators
-    if not form.validate():
-        return render_template("event/editevent.html", event=event, form=form)
-
-    # Now we can try to populate/update the event object. Save existing data first
     current_status = event.status
-    existing_leaders_set = set(event.leaders)
-    existing_activities_set = set(event.activity_types)
+    photo = request.files.get("photo")
+    try:
+        draft = json.loads(request.form["draft"])
+        errors, messages = apply_draft(
+            event, draft, photo if photo and photo.filename else None
+        )
+    except (InvalidDraft, KeyError, ValueError):
+        db.session.rollback()
+        current_app.logger.warning("Invalid event draft", exc_info=True)
+        abort(400)
 
-    with db.session.no_autoflush:  # Prevent saving changes while validating
-        if event.user_group is None:
-            event.user_group = UserGroup()
+    if errors:
+        db.session.rollback()
+        return jsonify(errors=errors), 422
 
-        form.populate_obj(event)
-        if not validate_dates_and_slots(event):
-            # Make sure modifications on event are not saved
-            db.session.rollback()
-            return render_template("event/editevent.html", event=event, form=form)
+    is_cancelled = (
+        current_status == EventStatus.Confirmed
+        and event.status == EventStatus.Cancelled
+    )
+    waiting_list_notifications = []
+    update_waiting_list(event, waiting_list_notifications)
+    if is_cancelled:
+        # Sanction status are rehabilitated
+        _clear_sanctioned_registrations(event)
+    db.session.commit()
 
-        event.activity_types = tentative_activities
-        event.leaders = tentative_leaders
-
-        if not _postvalidate_leaders_and_activities(
-            form, event, existing_activities_set, existing_leaders_set
-        ):
-            # Make sure modifications on event are not saved
-            db.session.rollback()
-            return render_template("event/editevent.html", event=event, form=form)
-
-        event.set_rendered_description(event.description)
-
-        # For some readon we need to explicitly add the conditions
-        if event.user_group.has_conditions():
-            for cond in event.user_group.role_conditions:
-                db.session.add(cond)
-            for cond in event.user_group.badge_conditions:
-                db.session.add(cond)
-            for cond in event.user_group.event_conditions:
-                db.session.add(cond)
-            for cond in event.user_group.license_conditions:
-                db.session.add(cond)
-            for cond in event.user_group.license_seniority_conditions:
-                db.session.add(cond)
-        else:
-            event.user_group = None
-
-        # Update tags (brute option: purge all and create new)
-        event.tag_refs.clear()
-        for tag in form.tag_list.data:
-            event.tag_refs.append(EventTag(tag))
-
-        # delete existing photo if requested
-        if form.remove_photo and form.remove_photo.data:
-            event.delete_photo()
-
-        # We have to save new event before add the photo, or id is not defined
-        db.session.add(event)
-        update_waiting_list(event)
-        db.session.commit()
-
-    # If no photo is sent, we don't do anything, especially if a photo is
-    # already existing
-    if form.photo_file.data is not None:
-        if not event.save_photo(form.photo_file.data):
-            flash("La photo téléchargée n'est pas dans un format d'image valide")
-
-        db.session.add(event)
-        db.session.commit()
-
-    if form.duplicate_event.data:
-        duplicated_event = db.session.get(Event, form.duplicate_event.data)
-        if duplicated_event is not None:
-            if form.photo_file.data is None:
-                event.photo = duplicated_event.photo
-            time_shift = event.start - duplicated_event.start
-            event.copy_payment_items(duplicated_event, time_shift=time_shift)
-            event.copy_questions(duplicated_event)
-
-            db.session.add(event)
-            db.session.commit()
-
-    # Set the event id to all files uploaded during this edit session
-    session_uploads = UploadedFile.query.filter_by(
-        session_id=form.edit_session_id.data
-    ).all()
-    for session_upload in session_uploads:
-        session_upload.event_id = event.id
-        db.session.add(session_upload)
-    if session_uploads:
-        db.session.commit()
+    for message, category in messages:
+        flash(message, category)
+    for registration, removed_registrations in waiting_list_notifications:
+        send_update_waiting_list_notification(registration, removed_registrations)
 
     if event_id is None:
         # This is a new event, send notification to supervisor
@@ -775,19 +453,10 @@ def manage_event(event_id=None):
     ):
         # Status changed from draft to confirmed, send notification if configured
         send_new_event_notification(event)
-    elif (
-        current_status == EventStatus.Confirmed
-        and event.status == EventStatus.Cancelled
-    ):
-        # Status changed from Confirmed to Cancelled.
-        # A notification is sent to registered users and sanction status are rehabilitated
+    elif is_cancelled:
         send_cancelled_event_notification(current_user.full_name(), event)
-        _clear_sanctioned_registrations(event)
 
-    return redirect(url_for("event.view_event", event_id=event.id))
-
-
-# pylint: enable=too-many-statements
+    return jsonify(url=url_for("event.view_event", event_id=event.id))
 
 
 @blueprint.route("/<int:event_id>/duplicate", methods=["GET"])
@@ -796,9 +465,8 @@ def manage_event(event_id=None):
 def duplicate(event_id=None):
     """Event duplication.
 
-    This page does not duplicates the event but create a new event form with field
-    prefilled with antoher event data. When user will click on "Submit", it will act as
-    a duplication.
+    This page does not duplicates the event but opens the editor prefilled with
+    another event data. The duplication happens when it is saved.
 
     :param int event_id: Primary key of the event to duplicate.
     """
@@ -812,15 +480,9 @@ def duplicate(event_id=None):
         flash("Pas d'événement à dupliquer", "error")
         return redirect(url_for("event.index"))
 
-    form = EventForm(obj=event)
-    form.setup_leader_actions()
-    form.duplicate_event.data = event_id
-
     return render_template(
-        "event/editevent.html",
-        form=form,
-        event=event,
-        action=url_for("event.manage_event"),
+        "event/editor.html",
+        event_editor_props=event_editor_props("duplicate", event),
     )
 
 
@@ -1545,7 +1207,9 @@ def qr_mark_present(event_id):
     )
 
 
-def update_waiting_list(event: Event) -> List[Registration]:
+def update_waiting_list(
+    event: Event, notifications: list | None = None
+) -> List[Registration]:
     """Update the attendance list of an event of waiting registrations
 
     If a waiting registration has a free slot to become active, and online
@@ -1560,6 +1224,9 @@ def update_waiting_list(event: Event) -> List[Registration]:
     This function will also send update email to the users.
 
     :param event: Event to update
+    :param notifications: If given, no email is sent: the arguments of
+        :py:func:`send_update_waiting_list_notification` are appended to it, for
+        the caller to send the emails after its commit.
     :returns: The list of registrations that will become active if one or more slots are free.
     """
     registrations = []
@@ -1601,9 +1268,12 @@ def update_waiting_list(event: Event) -> List[Registration]:
         else:
             removed_waiting_registrations = []
 
-        send_update_waiting_list_notification(
-            waiting_registration, removed_waiting_registrations
-        )
+        if notifications is None:
+            send_update_waiting_list_notification(
+                waiting_registration, removed_waiting_registrations
+            )
+        else:
+            notifications.append((waiting_registration, removed_waiting_registrations))
 
         # Reset registration time to restart grace period
         waiting_registration.registration_time = current_time()

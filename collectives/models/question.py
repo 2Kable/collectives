@@ -143,6 +143,28 @@ class Question(db.Model):
 
         return [choice.strip() for choice in choices_text.split("\n") if choice.strip()]
 
+    @classmethod
+    def clean_choices(cls, question_type: QuestionType, choices_text: str) -> str:
+        """Checks and normalizes the choices of a question.
+
+        :param question_type: Type of the question.
+        :param choices_text: One choice per line.
+        :returns: The choices to store, empty for questions without choices.
+        :raises ValueError: With a message for the user if a choice is missing.
+        """
+        if question_type not in (
+            QuestionType.MultipleChoices,
+            QuestionType.SingleChoice,
+        ):
+            return ""
+        choices = cls.make_choices_array(choices_text or "")
+        if not choices:
+            raise ValueError(
+                "Au moins un choix est requis pour une question de type "
+                + QuestionType.display_name(question_type)
+            )
+        return "\n".join(choices)
+
     def choices_array(self) -> List[str]:
         """:returns: the list of possible choices for the question"""
         return self.make_choices_array(self.choices)

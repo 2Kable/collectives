@@ -10,6 +10,7 @@ export type IslandLoader = () => Promise<{ default: IslandComponent }>;
  * Each migrated island is registered here so Vite splits it into an on-demand chunk.
  */
 export const islandRegistry: Record<string, IslandLoader> = {
+  EventEditor: () => import("@/islands/EventEditor/EventEditorIsland"),
   EventList: () => import("@/islands/EventList/EventListIsland"),
 };
 

@@ -39,4 +39,4 @@ def test_search_available_leaders(leader_client, user2, leader_user, leader2_use
     response = leader_client.get(get_url("Eva", "available_leaders") + f"&aid={aid}")
     assert response.status_code == 200
     assert len(response.json) == 1
-    assert response.json[0]["full_name"] == "Evan PRZEWODNIK"
+    assert response.json[0]["name"] == "Evan PRZEWODNIK"

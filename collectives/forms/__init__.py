@@ -10,7 +10,7 @@ from flask_wtf.csrf import CSRFProtect
 
 from collectives.forms.auth import ExtranetAccountCreationForm, LoginForm
 from collectives.forms.csv import CSVForm
-from collectives.forms.event import EventForm, RegistrationForm
+from collectives.forms.event import RegistrationForm
 from collectives.forms.user import (
     AdminTestUserForm,
     AdminUserForm,
